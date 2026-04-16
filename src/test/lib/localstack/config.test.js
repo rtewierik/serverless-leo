@@ -121,5 +121,32 @@ describe('localstack/config', () => {
       injectEnv(serverless)
       expect(process.env.AWS_SESSION_TOKEN).to.equal(undefined)
     })
+
+    it('neutralizes alternative AWS credential sources to block accidental real-AWS traffic', () => {
+      process.env.AWS_PROFILE = 'production'
+      process.env.AWS_DEFAULT_PROFILE = 'production'
+      process.env.AWS_SDK_LOAD_CONFIG = '1'
+      process.env.AWS_SHARED_CREDENTIALS_FILE = '/Users/me/.aws/credentials'
+      process.env.AWS_CONFIG_FILE = '/Users/me/.aws/config'
+      process.env.AWS_ROLE_ARN = 'arn:aws:iam::123456789012:role/real-role'
+      process.env.AWS_WEB_IDENTITY_TOKEN_FILE = '/tmp/token'
+      process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI = '/creds'
+      process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI = 'http://169.254.170.2/creds'
+      process.env.AWS_CONTAINER_AUTHORIZATION_TOKEN = 'token'
+
+      const serverless = makeServerless()
+      injectEnv(serverless)
+
+      expect(process.env.AWS_PROFILE).to.equal(undefined)
+      expect(process.env.AWS_DEFAULT_PROFILE).to.equal(undefined)
+      expect(process.env.AWS_SDK_LOAD_CONFIG).to.equal(undefined)
+      expect(process.env.AWS_SHARED_CREDENTIALS_FILE).to.equal(undefined)
+      expect(process.env.AWS_CONFIG_FILE).to.equal(undefined)
+      expect(process.env.AWS_ROLE_ARN).to.equal(undefined)
+      expect(process.env.AWS_WEB_IDENTITY_TOKEN_FILE).to.equal(undefined)
+      expect(process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI).to.equal(undefined)
+      expect(process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI).to.equal(undefined)
+      expect(process.env.AWS_CONTAINER_AUTHORIZATION_TOKEN).to.equal(undefined)
+    })
   })
 })

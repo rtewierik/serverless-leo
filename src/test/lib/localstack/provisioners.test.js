@@ -83,7 +83,7 @@ describe('localstack/provisioners', () => {
 
     it('is idempotent: skips when table already exists', async function () {
       if (!canLoadSdk('@aws-sdk/client-dynamodb')) return this.skip()
-      const client = makeDynamoClientStub(['shipping-label-data-test'])
+      const client = makeDynamoClientStub(['example-data-test'])
       const ctx = createContext({ serverless: { service: { provider: { stage: 'test', region: 'us-east-1' } } } })
       const resource = {
         Type: 'AWS::DynamoDB::Table',

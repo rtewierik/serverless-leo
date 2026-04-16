@@ -47,6 +47,23 @@ function injectEnv (serverless, { options = {}, provisionSummary = null } = {}) 
   process.env.AWS_REGION = cfg.region
   process.env.AWS_DEFAULT_REGION = cfg.region
 
+  // Belt-and-suspenders: neutralize every alternative credential source the
+  // AWS SDK default provider chain would consult after the env-var keys.
+  // Without these deletes a developer with `AWS_PROFILE=prod` or an active
+  // SSO session could still have handlers inadvertently authenticate
+  // against real AWS (e.g. if a piece of code constructs a client with an
+  // explicit `credentials: fromIni(...)` bypassing our env override).
+  delete process.env.AWS_PROFILE
+  delete process.env.AWS_DEFAULT_PROFILE
+  delete process.env.AWS_SDK_LOAD_CONFIG
+  delete process.env.AWS_SHARED_CREDENTIALS_FILE
+  delete process.env.AWS_CONFIG_FILE
+  delete process.env.AWS_ROLE_ARN
+  delete process.env.AWS_WEB_IDENTITY_TOKEN_FILE
+  delete process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
+  delete process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI
+  delete process.env.AWS_CONTAINER_AUTHORIZATION_TOKEN
+
   // Flag for the preload shim so it knows whether to install
   process.env.SERVERLESS_LEO_LOCALSTACK_ENDPOINT = lsEndpoint
   process.env.SERVERLESS_LEO_LOCALSTACK_REGION = cfg.region
