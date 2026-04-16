@@ -11,6 +11,7 @@ const compileLeo = require('./lib/leo')
 const utils = require('./lib/utils')
 const { generateConfig, getConfigFullPath, populateEnvFromConfig, resolveConfigForLocal, resolveTemplate } = require('./lib/generateConfig')
 const { editConfig } = require('./lib/config-parameters')
+const localstack = require('./lib/localstack')
 
 // TODO: sls create - Place tempates in memorable cdn location like https://dsco.io/aws-nodejs-leo-microservice
 // TODO: sls create bot - Place all templates in memorable cdn location, and publish them, but also create the schortcuts like `sls create bot --name my-bot-name`
@@ -119,11 +120,45 @@ class ServerlessLeo {
             usage: 'pass in the event to use',
             shortcut: 'd',
             type: 'string'
+          },
+          localstack: {
+            usage: 'Route all AWS traffic from the invoked handler through a local LocalStack container',
+            type: 'boolean'
+          },
+          'reset-localstack': {
+            usage: 'Teardown and re-provision all LocalStack resources before invoking',
+            type: 'boolean'
           }
 
           // TODO flag to mock source only
 
           // TODO way to link multiple projects for workflow
+        }
+      },
+      localstack: {
+        usage: 'Manage the LocalStack container that backs serverless-leo local invokes',
+        lifecycleEvents: ['status'],
+        commands: {
+          up: {
+            usage: 'Start a long-running LocalStack container and provision resources declared in the service template + mock Leo bus',
+            lifecycleEvents: ['start'],
+            options: {
+              'reset-localstack': {
+                usage: 'Teardown and re-provision resources',
+                type: 'boolean'
+              }
+            }
+          },
+          teardown: {
+            usage: 'Stop and remove the LocalStack container',
+            lifecycleEvents: ['teardown'],
+            options: {}
+          },
+          status: {
+            usage: 'Print status of the LocalStack container',
+            lifecycleEvents: ['status'],
+            options: {}
+          }
         }
       },
       'generate-config': {
@@ -283,11 +318,44 @@ class ServerlessLeo {
         return BbPromise.bind(this)
           .then(this.compileLeo)
       },
+      'before:invoke:local:invoke': async () => {
+        // Fires for plain `sls invoke local` (not the bot workflow). The
+        // `invoke-bot:leo-local` path handles LocalStack setup itself so it
+        // can order it relative to webpack / tsconfig manipulation.
+        const opts = { ...this.serverless.pluginManager.cliOptions, ...this.options }
+        if (!localstack.isEnabled(this.serverless, opts)) return
+        if (state.localstackReady) return
+        state.localstackReady = true
+        await localstack.lifecycle.ensureUp(this.serverless, opts)
+        const provisionSummary = await localstack.provision.run(this.serverless, { options: opts })
+        localstack.config.injectEnv(this.serverless, { options: opts, provisionSummary })
+      },
+      'localstack:up:start': async () => {
+        await localstack.lifecycle.ensureUp(this.serverless, this.options)
+        await localstack.provision.run(this.serverless, { options: this.options })
+      },
+      'localstack:teardown:teardown': async () => {
+        await localstack.lifecycle.teardown(this.serverless, this.options)
+      },
+      'localstack:status:status': async () => {
+        await localstack.lifecycle.status(this.serverless, this.options)
+      },
+      'localstack:status': async () => {
+        await localstack.lifecycle.status(this.serverless, this.options)
+      },
       'invoke-bot:leo-local': async () => {
         let opts = { ...this.serverless.pluginManager.cliOptions }
 
         // When running locally always use the env type so that the values are current to the local dev config
         delete ((this.serverless.service.custom || {}).leo || {}).rsfConfigType
+
+        const useLocalStack = localstack.isEnabled(this.serverless, opts)
+        let localstackProvisionSummary = null
+        if (useLocalStack) {
+          await localstack.lifecycle.ensureUp(this.serverless, opts)
+          localstackProvisionSummary = await localstack.provision.run(this.serverless, { options: opts })
+          state.localstackReady = true
+        }
 
         await this.hooks['before:package:createDeploymentArtifacts']()
         let webpackPlugin = this.serverless.pluginManager.plugins.find(s => s.constructor.name === 'ServerlessWebpack')
@@ -367,7 +435,16 @@ class ServerlessLeo {
           ssm: {},
           cfr: {}
         }
-        await resolveConfigForLocal(this.serverless, cache)
+        if (useLocalStack) {
+          // Skip real-AWS CloudFormation / Secrets Manager / SSM lookups;
+          // resolveConfigForLocal would otherwise call AWS via
+          // `serverless.providers.aws.request` and fail (or leak into a real
+          // account). The LocalStack-flavored RSTREAMS_CONFIG is written
+          // directly by `localstack.config.injectEnv`.
+          localstack.config.injectEnv(this.serverless, { options: opts, provisionSummary: localstackProvisionSummary })
+        } else {
+          await resolveConfigForLocal(this.serverless, cache)
+        }
 
         for (let functionData of botsToInvoke) {
           // Service directory may have been changed from a previous bot invoke, just reset it back
@@ -400,7 +477,9 @@ class ServerlessLeo {
 
           // Clean Env Vars
           let func = this.serverless.service.getFunction(functionKey)
-          await resolveTemplate(func.environment || {}, this.serverless, cache)
+          if (!useLocalStack) {
+            await resolveTemplate(func.environment || {}, this.serverless, cache)
+          }
           utils.removeExternallyProvidedServerlessEnvironmentVariables(this.serverless, func)
 
           // Invoke the function

@@ -81,3 +81,6 @@ examples/python/venv
 
 # Ignore .git directory
 .git
+
+# MacOS filesystem
+**/*.DS_Store
